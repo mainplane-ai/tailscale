@@ -282,7 +282,9 @@ func (c *Client) urlString(node *tailcfg.DERPNode) string {
 	}
 	proto := "https"
 	defaultPort := 443
-	if debugUseDERPHTTP() {
+	// mainplane: a relay at a loopback address is the harness's own listener
+	// on this machine, which serves plain http.
+	if ip, err := netip.ParseAddr(node.HostName); debugUseDERPHTTP() || err == nil && ip.IsLoopback() {
 		proto = "http"
 		defaultPort = 80
 	}
