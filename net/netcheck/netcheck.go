@@ -256,6 +256,16 @@ func (c *Client) enoughRegions() int {
 	return 3
 }
 
+// measured is how many regions of dm netcheck measures.
+func measured(dm *tailcfg.DERPMap) (n int) {
+	for _, reg := range dm.Regions {
+		if !reg.NoMeasureNoHome {
+			n++
+		}
+	}
+	return n
+}
+
 func (c *Client) logf(format string, a ...any) {
 	if c.Logf != nil {
 		c.Logf(format, a...)
@@ -592,6 +602,7 @@ type reportState struct {
 	start       time.Time
 	opts        *GetReportOpts
 	incremental bool // doing a lite, follow-up netcheck
+	enough      int  // regions to hear from before giving up on the rest
 	stopProbeCh chan struct{}
 	waitPortMap sync.WaitGroup
 
@@ -674,7 +685,7 @@ func (rs *reportState) addNodeLatency(node *tailcfg.DERPNode, ipp netip.AddrPort
 	// incremental one. For incremental ones, wait for the
 	// duration of the slowest region. For initial ones, double
 	// that.
-	if len(ret.RegionLatency) == rs.c.enoughRegions() {
+	if len(ret.RegionLatency) == rs.enough {
 		timeout := maxDurationValue(ret.RegionLatency)
 		if !rs.incremental {
 			timeout *= 2
@@ -844,6 +855,13 @@ func (c *Client) GetReport(ctx context.Context, dm *tailcfg.DERPMap, opts *GetRe
 		report:      newReport(),
 		inFlight:    map[stun.TxID]func(netip.AddrPort){},
 		stopProbeCh: make(chan struct{}, 1),
+		enough:      c.enoughRegions(),
+	}
+	// A map of fewer regions (Mainplane's has one) would otherwise never
+	// start the timer and wait out stunProbeTimeout for a probe with no
+	// answer, such as IPv6 on a host that has an address but no route.
+	if n := measured(dm); n > 0 {
+		rs.enough = min(rs.enough, n)
 	}
 	c.curState = rs
 	last := c.last

@@ -36,6 +36,49 @@ func newTestClient(t testing.TB) *Client {
 	return c
 }
 
+// TestOneRegionUnansweredProbe checks that a map of one region stops
+// probing soon after it answers, rather than waiting out stunProbeTimeout
+// for an IPv6 probe that never gets a reply.
+func TestOneRegionUnansweredProbe(t *testing.T) {
+	stunAddr, cleanup := stuntest.Serve(t)
+	defer cleanup()
+	silent, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer silent.Close()
+
+	c := newTestClient(t)
+	ctx := t.Context()
+	if err := c.Standalone(ctx, "127.0.0.1:0"); err != nil {
+		t.Fatal(err)
+	}
+	dm := stuntest.DERPMapOf(stunAddr.String())
+	reg := dm.Regions[1]
+	reg.Nodes = append(reg.Nodes, &tailcfg.DERPNode{
+		Name:       "1b",
+		RegionID:   1,
+		HostName:   "d1b" + tailcfg.DotInvalid,
+		IPv4:       "none",
+		IPv6:       "::1",
+		STUNPort:   silent.LocalAddr().(*net.UDPAddr).Port,
+		STUNOnly:   true,
+		STUNTestIP: "::1",
+	})
+
+	start := time.Now()
+	r, err := c.GetReport(ctx, dm, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := time.Since(start); d >= stunProbeTimeout/2 {
+		t.Errorf("GetReport took %v; want well under %v", d, stunProbeTimeout)
+	}
+	if !r.UDP || r.PreferredDERP != 1 {
+		t.Errorf("UDP = %v, PreferredDERP = %v; want true, 1", r.UDP, r.PreferredDERP)
+	}
+}
+
 func TestBasic(t *testing.T) {
 	stunAddr, cleanup := stuntest.Serve(t)
 	defer cleanup()
